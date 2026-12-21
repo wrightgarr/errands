@@ -1,0 +1,21 @@
+:root{color-scheme:light;--bg:#f2f2f7;--card:#fff;--fg:#000;--sub:#6d6d72;--line:#d1d1d6;--blue:#007aff;--red:#d70015}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#000;--card:#1c1c1e;--fg:#fff;--sub:#98989f;--line:#38383a;--blue:#0a84ff;--red:#ff453a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#000;--card:#1c1c1e;--fg:#fff;--sub:#98989f;--line:#38383a;--blue:#0a84ff;--red:#ff453a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:600px;margin:auto;padding:calc(env(safe-area-inset-top) + 12px) 16px 110px}
+h1{font-size:30px;margin:8px 0}h2{font-size:19px;margin:0}small,.sub{color:var(--sub)}
+button,input,select,textarea{font:inherit;color:inherit}
+button{border:0;background:none;color:var(--blue);min-height:44px;min-width:44px;cursor:pointer}
+input,select,textarea{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;width:100%;min-width:0}
+.row{display:flex;gap:8px;align-items:center}.row>.grow{flex:1;min-width:0}
+.week button{flex:1;min-width:0;border-radius:12px;color:var(--fg)}.week .on{background:var(--blue);color:#fff}
+.card{background:var(--card);border-radius:16px;padding:14px;margin:10px 0}.done{opacity:.55}
+.map{height:140px;border-radius:12px;margin:8px 0;overflow:hidden;background:var(--line);cursor:pointer}
+.tick{width:44px;flex:none;font-size:24px}.struck{text-decoration:line-through;color:var(--sub)}
+.travel{padding:0 14px;color:var(--sub);font-size:15px}.travel a{margin-left:10px}a{color:var(--blue);overflow-wrap:anywhere}
+.warn{color:var(--red)}
+#add{position:fixed;right:20px;bottom:calc(env(safe-area-inset-bottom) + 20px);width:58px;height:58px;border-radius:50%;background:var(--blue);color:#fff;font-size:32px}
+dialog{background:var(--card);color:var(--fg);border:0;border-radius:18px;width:min(600px,100%);max-height:92dvh;padding:16px}
+dialog::backdrop{background:#0008}dialog h2{margin:18px 0 6px}
+.photos{display:flex;flex-wrap:wrap;gap:8px}.photos img{width:88px;height:88px;object-fit:cover;border-radius:10px;cursor:pointer}
+#viewer img{max-width:100%;max-height:85dvh;display:block;margin:auto}
