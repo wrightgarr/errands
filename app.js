@@ -2,7 +2,8 @@ const $=s=>document.querySelector(s),uid=()=>Date.now().toString(36)+Math.random
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const today=()=>iso(new Date()),date=s=>new Date(s+'T12:00');
-let S={stops:[],notes:{},set:{theme:'auto',app:'apple',mode:'driving'}},day=today(),db,open,maps=[],travel={},asked;
+let S={stops:[],notes:{},set:{theme:'auto',app:'apple',mode:'driving'}},day=today(),db,open,viewing,vmap,maps=[],travel={},asked;
+const mapStyle=()=>'https://tiles.openfreemap.org/styles/'+(dark()?'dark':'liberty');
 const dark=()=>S.set.theme=='dark'||S.set.theme=='auto'&&matchMedia('(prefers-color-scheme:dark)').matches;
 
 const idb=()=>new Promise((ok,no)=>{const r=indexedDB.open('errands',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -15,7 +16,7 @@ function directions(a,b){const m=S.set.mode,p=s=>+s.lat+','+ +s.lon;
  :`https://www.google.com/maps/dir/?api=1${a?'&origin='+p(a):''}&destination=${p(b)}&travelmode=${m}`}
 
 const items=s=>s.items.map((c,i)=>`<div class="row"><button class="tick" data-a="tick" data-id="${esc(s.id)}" data-i="${i}" aria-label="Toggle">${c.d?'●':'○'}</button><span class="grow ${c.d?'struck':''}">${esc(c.t)}</span></div>`).join('');
-function card(s){return `<article class="card ${s.done?'done':''}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+' ':''}${esc(s.title)}</h2><small>${esc(s.place)}</small></div>
+function card(s){return `<article class="card ${s.done?'done':''}" data-id="${esc(s.id)}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+' ':''}${esc(s.title)}</h2><small>${esc(s.place)}</small></div>
 <button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Done'}</button><button data-a="edit" data-id="${esc(s.id)}">Edit</button></div>
 ${s.done?'':`${located(s)?`<div class="map" data-id="${esc(s.id)}"></div>`:''}${items(s)}
 <small>${[s.links.length&&'🔗 '+s.links.length,s.photos.length&&'🖼 '+s.photos.length,s.notes&&'📝 Note'].filter(Boolean).join('&emsp;')}</small>`}
@@ -31,35 +32,82 @@ function render(){
  <div class="row"><button data-a="shift" data-n="-7" aria-label="Previous week">‹</button><div class="row week grow">${week}</div><button data-a="shift" data-n="7" aria-label="Next week">›</button></div>
  <p class="sub">${list.filter(s=>s.done).length} of ${list.length} done</p>`;
  if(day==today()&&old.length&&!asked)h+=`<div class="card">${old.length} unfinished from earlier days.<div><button data-a="carry">Move to today</button><button data-a="skip">Not now</button></div></div>`;
+ let tl=false;
  list.forEach((s,i)=>{const p=list[i-1];
+  if(s.time&&!tl){h+='<div class="timeline">';tl=true}
+  if(!s.time&&tl){h+='</div>';tl=false}
   if(!s.time&&(!p||p.time))h+='<h2>Anytime</h2>';
-  if(p&&p.time&&s.time&&located(p)&&located(s))h+=`<div class="travel"><span data-leg="${i}">Directions</span><a href="${directions(p,s)}" target="_blank" rel="noopener">Open route</a></div>`;
-  h+=card(s)});
+  if(p&&p.time&&s.time&&located(p)&&located(s))h+=routeCard(i,p,s);
+  h+=s.time?`<div class="tl ${s.done?'isdone':''}">${card(s)}</div>`:card(s)});
+ if(tl)h+='</div>';
  if(!list.length)h+='<p class="card">No stops yet. Tap + to add your first errand.</p>';
  h+=`<h2>Day notes</h2><textarea id="daynote" rows="3">${esc(S.notes[day])}</textarea>`;
  $('#app').innerHTML=h;
- document.querySelectorAll('.map').forEach(e=>watcher.observe(e));
+ document.querySelectorAll('.map,.rmap').forEach(e=>watcher.observe(e));
  legs(list);
 }
 
+const modeName={driving:'Driving',walking:'Walking',transit:'Transit'};
+const mins=t=>+t.slice(0,2)*60+ +t.slice(3);
+function routeCard(i,a,b){const end=(s,c,l)=>`<div class="rend"><span class="pin ${c}">${l}</span><span class="grow">${esc(s.title||s.place)}</span><small>${esc(s.time)}</small></div>`;
+ return `<div class="tl r"><div class="route" data-leg="${i}"><div class="rhead"><div><div class="rt">Calculating…</div><div class="rs">${modeName[S.set.mode]}</div></div>
+ <a class="open" href="${directions(a,b)}" target="_blank" rel="noopener">Open route</a></div>
+ <div class="rmap" data-leg="${i}"></div><div class="rw warn"></div>${end(a,'s','A')}${end(b,'e','B')}</div></div>`}
+
+function unmount(e){if(e.map){maps=maps.filter(m=>m!=e.map);e.map.remove();e.map=null}}
+function pin(m,s,c,t){const el=document.createElement('div');el.className='pin '+c;el.textContent=t;new maplibregl.Marker({element:el}).setLngLat([+s.lon,+s.lat]).addTo(m)}
+function mountRoute(e){if(!e._vis||!e._data||e.map)return;const d=e._data,c=d.coords;
+ const bd=c.reduce((x,q)=>x.extend(q),new maplibregl.LngLatBounds(c[0],c[0]));
+ const m=e.map=new maplibregl.Map({container:e,style:mapStyle(),bounds:bd,fitBoundsOptions:{padding:44,maxZoom:16},interactive:false,attributionControl:{compact:true}});
+ maps.push(m);
+ m.on('load',()=>{m.addSource('r',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:c}}});
+  if(d.line){m.addLayer({id:'rc',type:'line',source:'r',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':dark()?'#0b2a4a':'#fff','line-width':11}});
+   m.addLayer({id:'rl',type:'line',source:'r',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#007aff','line-width':6}})}
+  else m.addLayer({id:'rl',type:'line',source:'r',paint:{'line-color':'#007aff','line-width':4,'line-dasharray':[1.5,2]}})});
+ pin(m,e._a,'s','A');pin(m,e._b,'e','B')}
+
 // Maps are created only while on screen: browsers limit how many can exist at once.
 const watcher=new IntersectionObserver(es=>es.forEach(({target:e,isIntersecting:v})=>{
+ if(e.classList.contains('rmap')){e._vis=v;if(v)mountRoute(e);else unmount(e);return}
  if(v&&!e.map){const s=S.stops.find(x=>x.id==e.dataset.id);
-  e.map=new maplibregl.Map({container:e,style:'https://tiles.openfreemap.org/styles/'+(dark()?'dark':'liberty'),center:[s.lon,s.lat],zoom:14,interactive:false,attributionControl:{compact:true}});
-  new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(e.map);maps.push(e.map);
-  e.onclick=ev=>{if(!ev.target.closest('.maplibregl-ctrl'))window.open(directions(null,s),'_blank','noopener')}}
- else if(!v&&e.map){maps=maps.filter(m=>m!=e.map);e.map.remove();e.map=null}}),{rootMargin:'200px'});
+  e.map=new maplibregl.Map({container:e,style:mapStyle(),center:[s.lon,s.lat],zoom:14,interactive:false,attributionControl:{compact:true}});
+  new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(e.map);maps.push(e.map)}
+ else if(!v)unmount(e)}),{rootMargin:'200px'});
+
+function fill(el,a,b,d){const m=S.set.mode,gap=mins(b.time)-mins(a.time)-(+a.dur||0);
+ el.querySelector('.rt').textContent=d.min!=null?`${d.min} min`:m=='transit'?'Transit':'Route';
+ el.querySelector('.rs').textContent=[d.km!=null&&d.km.toFixed(1)+' km',modeName[m],d.err&&'Preview unavailable'].filter(Boolean).join(' · ');
+ el.querySelector('.rw').textContent=d.min!=null&&d.min>gap?(gap>0?`Only ${gap} min between stops`:'Stops overlap'):'';
+ const mp=el.querySelector('.rmap');mp._data=d;mp._a=a;mp._b=b;mountRoute(mp)}
 
 let queue=Promise.resolve(),run=0;
 function legs(list){const r=++run;list.forEach((b,i)=>{const a=list[i-1];if(!a||!a.time||!b.time||!located(a)||!located(b))return;
- queue=queue.then(async()=>{if(r!=run)return;const el=$(`[data-leg="${i}"]`),m=S.set.mode;if(m=='transit'){el.textContent='Transit';return}
-  const k=[m,a.lat,a.lon,b.lat,b.lon].join();
-  if(!travel[k]){try{const j=await(await fetch(`https://routing.openstreetmap.de/routed-${m=='walking'?'foot':'car'}/route/v1/driving/${+a.lon},${+a.lat};${+b.lon},${+b.lat}?overview=false`)).json();travel[k]=Math.ceil(j.routes[0].duration/60)}catch{el.textContent='Time unavailable';return}
-   await new Promise(f=>setTimeout(f,1100))}
-  const min=t=>+t.slice(0,2)*60+ +t.slice(3),late=travel[k]>min(b.time)-min(a.time)-(+a.dur||0);
-  el.textContent=`${m=='walking'?'🚶':'🚗'} ${travel[k]} min${late?' (not enough time)':''}`;el.className=late?'warn':''})})}
+ queue=queue.then(async()=>{if(r!=run)return;const m=S.set.mode,k=[m,a.lat,a.lon,b.lat,b.lon].join();
+  let d=travel[k],fetched=false;
+  if(!d){d={min:null,km:null,line:false,coords:[[+a.lon,+a.lat],[+b.lon,+b.lat]]};
+   if(m!='transit'){try{const j=await(await fetch(`https://routing.openstreetmap.de/routed-${m=='walking'?'foot':'car'}/route/v1/driving/${+a.lon},${+a.lat};${+b.lon},${+b.lat}?overview=full&geometries=geojson`)).json(),q=j.routes[0];
+     d={min:Math.ceil(q.duration/60),km:q.distance/1000,line:true,coords:q.geometry.coordinates};travel[k]=d;fetched=true}catch{d.err=true}}
+   else travel[k]=d}
+  if(r!=run)return;const el=$(`.route[data-leg="${i}"]`);if(el)fill(el,a,b,d);
+  if(fetched)await new Promise(f=>setTimeout(f,1100))})})}
 
-function sheet(){const s=S.stops.find(x=>x.id==open),f=(k,l,t='text')=>`<label><small>${l}</small><input type="${t}" data-f="${k}" value="${esc(s[k])}"></label>`;
+function view(id){viewing=id;open=null;viewSheet()}
+function endTime(s){if(!s.time||!+s.dur)return'';const t=mins(s.time)+ +s.dur;return String(Math.floor(t/60)%24).padStart(2,'0')+':'+String(t%60).padStart(2,'0')}
+function viewSheet(){const s=S.stops.find(x=>x.id==viewing);if(!s)return;if(vmap){vmap.remove();vmap=null}
+ const when=s.time?s.time+(endTime(s)?'–'+endTime(s):''):'Anytime',safe=u=>/^https?:\/\//i.test(u)?esc(u):'#';
+ $('#sheet').innerHTML=`<div class="row"><button data-a="edit" data-id="${esc(s.id)}">Edit</button><span class="grow"></span><button data-a="close">Close</button></div>
+ <h1>${esc(s.title)}</h1><p class="sub">${esc(when)}${s.place?' · '+esc(s.place):''}</p>
+ ${located(s)?`<div id="vmap" class="vmapbox"></div><p><a href="${directions(null,s)}" target="_blank" rel="noopener">Open in ${S.set.app=='apple'?'Apple':'Google'} Maps</a></p>`:''}
+ ${s.items.length?`<h2>Checklist</h2><div id="vchk">${items(s)}</div>`:''}
+ ${s.notes?`<h2>Notes</h2><p class="pre">${esc(s.notes)}</p>`:''}
+ ${s.links.length?`<h2>Links</h2>${s.links.map(l=>`<div><a target="_blank" rel="noopener" href="${safe(l.u)}">${esc(l.l||l.u)}</a></div>`).join('')}`:''}
+ ${s.photos.length?`<h2>Photos</h2><div class="photos">${s.photos.map((p,i)=>`<img src="${/^data:image\//.test(p)?esc(p):''}" alt="Photo ${i+1}">`).join('')}</div>`:''}
+ <p><button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Mark done'}</button></p>`;
+ if(!$('#sheet').open)$('#sheet').showModal();
+ if(located(s)){vmap=new maplibregl.Map({container:'vmap',style:mapStyle(),center:[s.lon,s.lat],zoom:15,interactive:false,attributionControl:{compact:true}});
+  new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(vmap)}}
+
+function sheet(){if(vmap){vmap.remove();vmap=null}viewing=null;const s=S.stops.find(x=>x.id==open),f=(k,l,t='text')=>`<label><small>${l}</small><input type="${t}" data-f="${k}" value="${esc(s[k])}"></label>`;
  $('#sheet').innerHTML=`<div class="row"><span class="grow"></span><button data-a="close">Close</button></div>
  ${f('title','Title')}<div class="row"><div class="grow">${f('time','Start time','time')}</div><div class="grow">${f('dur','Minutes there','number')}</div></div>${f('date','Date','date')}
  <h2>Place</h2><div class="row"><input id="q" class="grow" placeholder="Search name or address" value="${esc(s.place)}"><button data-a="find">Search</button></div><div id="found"></div>
@@ -84,7 +132,8 @@ const shrink=async file=>{const b=await createImageBitmap(file),k=Math.min(1,120
 document.addEventListener('click',async e=>{
  if(e.target.matches('.photos img')){$('#viewer img').src=e.target.src;return $('#viewer').showModal()}
  if(e.target.closest('#viewer'))return $('#viewer').close();
- const t=e.target.closest('#add,[data-a]');if(!t)return;
+ const t=e.target.closest('#add,[data-a]');
+ if(!t){const c=e.target.closest('#app .card[data-id]');if(c&&!e.target.closest('a,input,textarea,select'))view(c.dataset.id);return}
  const a=t.id=='add'?'add':t.dataset.a,i=+t.dataset.i,s=S.stops.find(x=>x.id==(t.dataset.id||open));
  if(a=='add'){const n={id:uid(),date:day,title:'',place:'',time:'',dur:'',notes:'',items:[],links:[],photos:[]};S.stops.push(n);open=n.id;save();return sheet()}
  if(a=='edit'){open=s.id;return sheet()}
@@ -109,7 +158,10 @@ document.addEventListener('click',async e=>{
    out.innerHTML=r.map(p=>`<button data-a="pick" data-lat="${+p.lat}" data-lon="${+p.lon}" data-name="${esc(p.display_name)}">${esc(p.display_name)}</button>`).join('')||'No match. Try adding the suburb or city.'}catch{out.textContent='Search failed. Check your connection.'}return}
  if(a=='pick'){s.lat=+t.dataset.lat;s.lon=+t.dataset.lon;s.place=t.dataset.name.split(',').slice(0,2).join(',');s.title||=t.dataset.name.split(',')[0]}
  if(a=='export'){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));l.download=`errands-${today()}.json`;return l.click()}
- save();if($('#sheet').open&&open)sheet();else render()});
+ save();
+ if($('#sheet').open&&open)sheet();
+ else if($('#sheet').open&&viewing){if(a=='tick')$('#vchk').innerHTML=items(s);else viewSheet();render()}
+ else render()});
 
 document.addEventListener('input',e=>{const t=e.target,s=S.stops.find(x=>x.id==open);
  if(t.id=='daynote')S.notes[day]=t.value;
@@ -121,7 +173,7 @@ document.addEventListener('change',async e=>{const t=e.target;
  if(t.id=='photo'){const s=S.stops.find(x=>x.id==open);for(const f of t.files)try{s.photos.push(await shrink(f))}catch{alert('Could not read '+f.name)}save();sheet()}
  if(t.dataset.set){S.set[t.dataset.set]=t.value;save();render()}
  if(t.id=='restore'&&t.files[0])try{const d=JSON.parse(await t.files[0].text());if(!d.stops.every(x=>x.items&&x.links&&x.photos)||!d.set||!d.notes)throw 0;if(confirm('Replace everything on this device with this backup?')){S=d;save();$('#sheet').close()}}catch{alert('That file is not an Errands backup.')}});
-$('#sheet').addEventListener('close',()=>{const s=S.stops.find(x=>x.id==open);if(s&&!s.title){if(s.place||s.items.length||s.notes||s.links.length||s.photos.length)s.title='Untitled stop';else S.stops=S.stops.filter(x=>x!=s);save()}open=null;render()});
+$('#sheet').addEventListener('close',()=>{viewing=null;if(vmap){vmap.remove();vmap=null}const s=S.stops.find(x=>x.id==open);if(s&&!s.title){if(s.place||s.items.length||s.notes||s.links.length||s.photos.length)s.title='Untitled stop';else S.stops=S.stops.filter(x=>x!=s);save()}open=null;render()});
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>render());
 
 idb().then(d=>{db=d;d.transaction('s').objectStore('s').get('state').onsuccess=e=>{S=e.target.result||S;render()}}).catch(()=>$('#app').textContent='Storage is unavailable. Try leaving private browsing.');
