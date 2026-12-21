@@ -3,6 +3,9 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const today=()=>iso(new Date()),date=s=>new Date(s+'T12:00');
 let S={stops:[],notes:{},set:{theme:'auto',app:'apple',mode:'driving'}},day=today(),db,open,viewing,vmap,maps=[],travel={},asked;
+const PIN='<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>',
+ ARROW='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>',
+ MAG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>';
 const mapStyle=()=>'https://tiles.openfreemap.org/styles/'+(dark()?'dark':'liberty');
 const dark=()=>S.set.theme=='dark'||S.set.theme=='auto'&&matchMedia('(prefers-color-scheme:dark)').matches;
 
@@ -16,7 +19,7 @@ function directions(a,b){const m=S.set.mode,p=s=>+s.lat+','+ +s.lon;
  :`https://www.google.com/maps/dir/?api=1${a?'&origin='+p(a):''}&destination=${p(b)}&travelmode=${m}`}
 
 const items=s=>s.items.map((c,i)=>`<div class="row"><button class="tick" data-a="tick" data-id="${esc(s.id)}" data-i="${i}" aria-label="Toggle">${c.d?'●':'○'}</button><span class="grow ${c.d?'struck':''}">${esc(c.t)}</span></div>`).join('');
-function card(s){return `<article class="card ${s.done?'done':''}" data-id="${esc(s.id)}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+' ':''}${esc(s.title)}</h2><small>${esc(s.place)}</small></div>
+function card(s){return `<article class="card ${s.done?'done':''}" data-id="${esc(s.id)}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+(endTime(s)?'–'+endTime(s):'')+' ':''}${esc(s.title)}</h2><small>${esc(s.place)}</small></div>
 <button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Done'}</button><button data-a="edit" data-id="${esc(s.id)}">Edit</button></div>
 ${s.done?'':`${located(s)?`<div class="map" data-id="${esc(s.id)}"></div>`:''}${items(s)}
 <small>${[s.links.length&&'🔗 '+s.links.length,s.photos.length&&'🖼 '+s.photos.length,s.notes&&'📝 Note'].filter(Boolean).join('&emsp;')}</small>`}
@@ -91,12 +94,28 @@ function legs(list){const r=++run;list.forEach((b,i)=>{const a=list[i-1];if(!a||
   if(r!=run)return;const el=$(`.route[data-leg="${i}"]`);if(el)fill(el,a,b,d);
   if(fetched)await new Promise(f=>setTimeout(f,1100))})})}
 
+const info=f=>{const p=f.properties,st=[p.housenumber,p.street].filter(Boolean).join(' '),title=p.name||st||p.city||p.state||p.country||'Unknown place';
+ return{title,sub:[p.name?st:'',p.city,p.state,p.country].filter(x=>x&&x!==title).join(', ')}};
+const msg=t=>`<div class="rrow sub">${t}</div>`;
+const here=()=>navigator.geolocation?`<button class="rrow" data-a="here"><span class="ico blue">${ARROW}</span><span class="rtxt"><b>Current Location</b></span></button>`:'';
+let qt,qa;
+function search(q){clearTimeout(qt);qa?.abort();const out=$('#found');if(!out)return;q=q.trim();
+ if(q.length<2){out.innerHTML=q?'':here();return}
+ out.innerHTML=msg('Searching…');
+ qt=setTimeout(async()=>{qa=new AbortController();
+  const near=S.stops.find(x=>x.date==day&&located(x))||S.stops.find(located),bias=near?`&lat=${+near.lat}&lon=${+near.lon}`:'';
+  try{const j=await(await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en${bias}`,{signal:qa.signal})).json();
+   if(!$('#q')||$('#q').value.trim()!=q)return;
+   out.innerHTML=j.features.map(f=>{const i=info(f),[lon,lat]=f.geometry.coordinates;
+    return `<button class="rrow" data-a="pick" data-lat="${+lat}" data-lon="${+lon}" data-name="${esc(i.title)}" data-sub="${esc(i.sub)}"><span class="ico">${PIN}</span><span class="rtxt"><b>${esc(i.title)}</b><small>${esc(i.sub)}</small></span></button>`}).join('')||msg('No results')}
+  catch(err){if(err.name!='AbortError')out.innerHTML=msg('Search unavailable. Check your connection.')}},300)}
+
 function view(id){viewing=id;open=null;viewSheet()}
 function endTime(s){if(!s.time||!+s.dur)return'';const t=mins(s.time)+ +s.dur;return String(Math.floor(t/60)%24).padStart(2,'0')+':'+String(t%60).padStart(2,'0')}
 function viewSheet(){const s=S.stops.find(x=>x.id==viewing);if(!s)return;if(vmap){vmap.remove();vmap=null}
  const when=s.time?s.time+(endTime(s)?'–'+endTime(s):''):'Anytime',safe=u=>/^https?:\/\//i.test(u)?esc(u):'#';
  $('#sheet').innerHTML=`<div class="row"><button data-a="edit" data-id="${esc(s.id)}">Edit</button><span class="grow"></span><button data-a="close">Close</button></div>
- <h1>${esc(s.title)}</h1><p class="sub">${esc(when)}${s.place?' · '+esc(s.place):''}</p>
+ <h1>${esc(s.title)}</h1><p class="sub">${esc(when)}${s.place?' · '+esc(s.place):''}</p>${s.addr?`<p class="sub">${esc(s.addr)}</p>`:''}
  ${located(s)?`<div id="vmap" class="vmapbox"></div><p><a href="${directions(null,s)}" target="_blank" rel="noopener">Open in ${S.set.app=='apple'?'Apple':'Google'} Maps</a></p>`:''}
  ${s.items.length?`<h2>Checklist</h2><div id="vchk">${items(s)}</div>`:''}
  ${s.notes?`<h2>Notes</h2><p class="pre">${esc(s.notes)}</p>`:''}
@@ -109,9 +128,13 @@ function viewSheet(){const s=S.stops.find(x=>x.id==viewing);if(!s)return;if(vmap
 
 function sheet(){if(vmap){vmap.remove();vmap=null}viewing=null;const s=S.stops.find(x=>x.id==open),f=(k,l,t='text')=>`<label><small>${l}</small><input type="${t}" data-f="${k}" value="${esc(s[k])}"></label>`;
  $('#sheet').innerHTML=`<div class="row"><span class="grow"></span><button data-a="close">Close</button></div>
- ${f('title','Title')}<div class="row"><div class="grow">${f('time','Start time','time')}</div><div class="grow">${f('dur','Minutes there','number')}</div></div>${f('date','Date','date')}
- <h2>Place</h2><div class="row"><input id="q" class="grow" placeholder="Search name or address" value="${esc(s.place)}"><button data-a="find">Search</button></div><div id="found"></div>
- ${located(s)?'<button data-a="unplace">Remove place</button>':''}
+ ${f('title','Title')}
+ <div class="grid2"><label><small>Start</small><input type="time" data-f="time" value="${esc(s.time)}"></label><label><small>End</small><input type="time" id="endt" value="${endTime(s)}"></label></div>
+ ${f('date','Date','date')}
+ <h2>Place</h2>
+ ${located(s)?`<div class="picked"><span class="ico red">${PIN}</span><span class="rtxt"><b>${esc(s.place)}</b><small>${esc(s.addr)}</small></span><button data-a="unplace">Remove</button></div>`:''}
+ <div class="search"><span class="mag">${MAG}</span><input id="q" type="search" placeholder="${located(s)?'Change place':'Search or enter an address'}" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"><button class="clr" data-a="qclear" aria-label="Clear search">×</button></div>
+ <div id="found" class="results"></div>
  <h2>Checklist</h2>${s.items.map((c,i)=>`<div class="row"><button class="tick" data-a="tick" data-id="${esc(s.id)}" data-i="${i}" aria-label="Toggle">${c.d?'●':'○'}</button><input class="grow" data-item="${i}" value="${esc(c.t)}"><button data-a="iup" data-i="${i}" aria-label="Move up">↑</button><button data-a="idel" data-i="${i}" aria-label="Delete item">×</button></div>`).join('')}
  <input id="new" placeholder="New item, then Return" enterkeyhint="enter">
  <h2>Notes</h2><textarea data-f="notes" rows="4">${esc(s.notes)}</textarea>
@@ -151,12 +174,16 @@ document.addEventListener('click',async e=>{
  if(a=='ldel')s.links.splice(i,1);
  if(a=='pdel')s.photos.splice(i,1);
  if(a=='link'){let u=$('#url').value.trim();if(!u)return;if(!/^https?:\/\//i.test(u))u='https://'+u;s.links.push({u,l:$('#label').value.trim()})}
- if(a=='unplace'){s.lat=s.lon=null;s.place=''}
+ if(a=='unplace'){s.lat=s.lon=null;s.place=s.addr=''}
  if(a=='del'){if(!confirm('Delete this stop?'))return;S.stops=S.stops.filter(x=>x!=s);save();return $('#sheet').close()}
- if(a=='find'){const q=$('#q').value.trim(),out=$('#found');if(!q)return;out.textContent='Searching…';
-  try{const r=await(await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=5&q='+encodeURIComponent(q))).json();
-   out.innerHTML=r.map(p=>`<button data-a="pick" data-lat="${+p.lat}" data-lon="${+p.lon}" data-name="${esc(p.display_name)}">${esc(p.display_name)}</button>`).join('')||'No match. Try adding the suburb or city.'}catch{out.textContent='Search failed. Check your connection.'}return}
- if(a=='pick'){s.lat=+t.dataset.lat;s.lon=+t.dataset.lon;s.place=t.dataset.name.split(',').slice(0,2).join(',');s.title||=t.dataset.name.split(',')[0]}
+ if(a=='qclear'){const q=$('#q');q.value='';search('');q.focus();return}
+ if(a=='here'){const out=$('#found');out.innerHTML=msg('Locating…');
+  try{const pos=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,timeout:10000})),lat=pos.coords.latitude,lon=pos.coords.longitude;
+   let i={title:'Current Location',sub:''};
+   try{const f=(await(await fetch(`https://photon.komoot.io/reverse?lon=${lon}&lat=${lat}&lang=en`)).json()).features[0];if(f)i=info(f)}catch{}
+   s.lat=lat;s.lon=lon;s.place=i.title;s.addr=i.sub}
+  catch{out.innerHTML=msg('Location unavailable. Allow location access for this site in your browser settings.');return}}
+ if(a=='pick'){s.lat=+t.dataset.lat;s.lon=+t.dataset.lon;s.place=t.dataset.name;s.addr=t.dataset.sub;s.title||=t.dataset.name}
  if(a=='export'){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob([JSON.stringify(S)],{type:'application/json'}));l.download=`errands-${today()}.json`;return l.click()}
  save();
  if($('#sheet').open&&open)sheet();
@@ -164,10 +191,14 @@ document.addEventListener('click',async e=>{
  else render()});
 
 document.addEventListener('input',e=>{const t=e.target,s=S.stops.find(x=>x.id==open);
+ if(t.id=='q')return search(t.value);
+ if(t.id=='endt'&&s){let d=s.time&&t.value?mins(t.value)-mins(s.time):NaN;if(d<0)d+=1440;s.dur=isNaN(d)?'':String(d);return save()}
  if(t.id=='daynote')S.notes[day]=t.value;
- else if(s&&t.dataset.f)s[t.dataset.f]=t.value||(t.dataset.f=='date'?s.date:'');
+ else if(s&&t.dataset.f){s[t.dataset.f]=t.value||(t.dataset.f=='date'?s.date:'');if(t.dataset.f=='time'&&$('#endt'))$('#endt').value=endTime(s)}
  else if(s&&t.dataset.item)s.items[t.dataset.item].t=t.value;
  else return;save()});
+document.addEventListener('focusin',e=>{if(e.target.id=='q'&&!e.target.value)search('')});
+document.addEventListener('keydown',e=>{if(e.target.id=='q'&&e.key=='Enter'){e.preventDefault();$('#found [data-a=pick]')?.click()}});
 document.addEventListener('keydown',e=>{if(e.target.id=='new'&&e.key=='Enter'&&e.target.value.trim()){S.stops.find(x=>x.id==open).items.push({t:e.target.value.trim()});save();sheet();$('#new').focus()}});
 document.addEventListener('change',async e=>{const t=e.target;
  if(t.id=='photo'){const s=S.stops.find(x=>x.id==open);for(const f of t.files)try{s.photos.push(await shrink(f))}catch{alert('Could not read '+f.name)}save();sheet()}

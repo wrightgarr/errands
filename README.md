@@ -11,4 +11,4 @@ A phone-first daily errand planner. No build step.
 Saved only in your browser. Use Settings → Export backup regularly.
 
 ## Services
-OpenFreeMap (maps), Nominatim (place search) and routing.openstreetmap.de (travel times). No keys; light personal use only. Map data © OpenStreetMap contributors.
+OpenFreeMap (maps), Photon by Komoot (place search) and routing.openstreetmap.de (travel times). No keys; light personal use only. Map data © OpenStreetMap contributors.
