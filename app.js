@@ -57,11 +57,14 @@ function routeCard(i,a,b){const end=(s,c,l)=>`<div class="rend"><span class="pin
  <a class="open" href="${directions(a,b)}" target="_blank" rel="noopener">Open route</a></div>
  <div class="rmap" data-leg="${i}"></div><div class="rw warn"></div>${end(a,'s','A')}${end(b,'e','B')}</div></div>`}
 
+// MapLibre opens its credit text on load and only folds it after a pan or zoom. These maps don't move, so fold it ourselves; the (i) button still opens it.
+function newMap(o){const m=new maplibregl.Map(o),fold=()=>m.getContainer().querySelectorAll('.maplibregl-ctrl-attrib').forEach(el=>{el.classList.remove('maplibregl-compact-show');el.removeAttribute('open')});
+ m.on('load',fold);m.once('idle',fold);return m}
 function unmount(e){if(e.map){maps=maps.filter(m=>m!=e.map);e.map.remove();e.map=null}}
 function pin(m,s,c,t){const el=document.createElement('div');el.className='pin '+c;el.textContent=t;new maplibregl.Marker({element:el}).setLngLat([+s.lon,+s.lat]).addTo(m)}
 function mountRoute(e){if(!e._vis||!e._data||e.map)return;const d=e._data,c=d.coords;
  const bd=c.reduce((x,q)=>x.extend(q),new maplibregl.LngLatBounds(c[0],c[0]));
- const m=e.map=new maplibregl.Map({container:e,style:mapStyle(),bounds:bd,fitBoundsOptions:{padding:44,maxZoom:16},interactive:false,attributionControl:{compact:true}});
+ const m=e.map=newMap({container:e,style:mapStyle(),bounds:bd,fitBoundsOptions:{padding:44,maxZoom:16},interactive:false,attributionControl:{compact:true}});
  maps.push(m);
  m.on('load',()=>{m.addSource('r',{type:'geojson',data:{type:'Feature',geometry:{type:'LineString',coordinates:c}}});
   if(d.line){m.addLayer({id:'rc',type:'line',source:'r',layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':dark()?'#0b2a4a':'#fff','line-width':11}});
@@ -73,7 +76,7 @@ function mountRoute(e){if(!e._vis||!e._data||e.map)return;const d=e._data,c=d.co
 const watcher=new IntersectionObserver(es=>es.forEach(({target:e,isIntersecting:v})=>{
  if(e.classList.contains('rmap')){e._vis=v;if(v)mountRoute(e);else unmount(e);return}
  if(v&&!e.map){const s=S.stops.find(x=>x.id==e.dataset.id);
-  e.map=new maplibregl.Map({container:e,style:mapStyle(),center:[s.lon,s.lat],zoom:14,interactive:false,attributionControl:{compact:true}});
+  e.map=newMap({container:e,style:mapStyle(),center:[s.lon,s.lat],zoom:14,interactive:false,attributionControl:{compact:true}});
   new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(e.map);maps.push(e.map)}
  else if(!v)unmount(e)}),{rootMargin:'200px'});
 
@@ -123,7 +126,7 @@ function viewSheet(){const s=S.stops.find(x=>x.id==viewing);if(!s)return;if(vmap
  ${s.photos.length?`<h2>Photos</h2><div class="photos">${s.photos.map((p,i)=>`<img src="${/^data:image\//.test(p)?esc(p):''}" alt="Photo ${i+1}">`).join('')}</div>`:''}
  <p><button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Mark done'}</button></p>`;
  if(!$('#sheet').open)$('#sheet').showModal();
- if(located(s)){vmap=new maplibregl.Map({container:'vmap',style:mapStyle(),center:[s.lon,s.lat],zoom:15,interactive:false,attributionControl:{compact:true}});
+ if(located(s)){vmap=newMap({container:'vmap',style:mapStyle(),center:[s.lon,s.lat],zoom:15,interactive:false,attributionControl:{compact:true}});
   new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(vmap)}}
 
 function sheet(){if(vmap){vmap.remove();vmap=null}viewing=null;const s=S.stops.find(x=>x.id==open),f=(k,l,t='text')=>`<label><small>${l}</small><input type="${t}" data-f="${k}" value="${esc(s[k])}"></label>`;
