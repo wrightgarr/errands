@@ -14,6 +14,14 @@ const save=()=>{const t=db.transaction('s','readwrite');t.objectStore('s').put(S
 
 const sorted=()=>{const a=S.stops.filter(s=>s.date==day);return[...a.filter(s=>s.time).sort((x,y)=>x.time.localeCompare(y.time)),...a.filter(s=>!s.time)]};
 const located=s=>s.lat!=null;
+
+// iOS Reminders bridge. A web page can't write to Reminders, so each stop is handed to an iOS Shortcut (see README).
+const remBody=s=>['errands:'+s.id,[s.place,s.addr].filter(Boolean).join(' · '),...s.items.map(c=>(c.d?'☑ ':'☐ ')+c.t),s.notes,...s.links.map(l=>(l.l?l.l+': ':'')+l.u)].filter(Boolean).join('\n');
+function remSend(action,s){const p={app:'errands',action,id:s.id,marker:'errands:'+s.id,title:s.title||'Errand',due:s.date+(s.time?' '+s.time:''),hasTime:s.time?'yes':'no',done:s.done?'yes':'no',notes:remBody(s)},
+ url=`shortcuts://x-callback-url/run-shortcut?name=${encodeURIComponent(S.set.sc||'Errands Reminders')}&input=text&text=${encodeURIComponent(JSON.stringify(p))}&x-success=${encodeURIComponent(location.href.split('#')[0])}`;
+ (window.remGo||(u=>{location.href=u}))(url)}
+const sig=s=>JSON.stringify([s.title,s.date,s.time,s.dur,s.place,s.addr,s.notes,s.items,s.links,s.done]);
+let snap='',gone=null;
 function directions(a,b){const m=S.set.mode,p=s=>+s.lat+','+ +s.lon;
  return S.set.app=='apple'?`https://maps.apple.com/?${a?'saddr='+p(a)+'&':''}daddr=${p(b)}&dirflg=${{driving:'d',walking:'w',transit:'r'}[m]}`
  :`https://www.google.com/maps/dir/?api=1${a?'&origin='+p(a):''}&destination=${p(b)}&travelmode=${m}`}
@@ -124,7 +132,7 @@ function viewSheet(){const s=S.stops.find(x=>x.id==viewing);if(!s)return;if(vmap
  ${s.notes?`<h2>Notes</h2><p class="pre">${esc(s.notes)}</p>`:''}
  ${s.links.length?`<h2>Links</h2>${s.links.map(l=>`<div><a target="_blank" rel="noopener" href="${safe(l.u)}">${esc(l.l||l.u)}</a></div>`).join('')}`:''}
  ${s.photos.length?`<h2>Photos</h2><div class="photos">${s.photos.map((p,i)=>`<img src="${/^data:image\//.test(p)?esc(p):''}" alt="Photo ${i+1}">`).join('')}</div>`:''}
- <p><button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Mark done'}</button></p>`;
+ <p><button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Mark done'}</button> <button data-a="rem" data-id="${esc(s.id)}">Send to Reminders</button></p>`;
  if(!$('#sheet').open)$('#sheet').showModal();
  if(located(s)){vmap=newMap({container:'vmap',style:mapStyle(),center:[s.lon,s.lat],zoom:15,interactive:false,attributionControl:{compact:true}});
   new maplibregl.Marker({color:'#ff3b30'}).setLngLat([s.lon,s.lat]).addTo(vmap)}}
@@ -145,12 +153,13 @@ function sheet(){if(vmap){vmap.remove();vmap=null}viewing=null;const s=S.stops.f
  <input id="url" placeholder="Web address"><div class="row"><input id="label" class="grow" placeholder="Label (optional)"><button data-a="link">Add link</button></div>
  <h2>Photos</h2><div class="photos">${s.photos.map((p,i)=>`<div><img src="${/^data:image\//.test(p)?esc(p):''}" alt="Photo ${i+1}"><br><button data-a="pdel" data-i="${i}">Remove</button></div>`).join('')}</div>
  <input type="file" id="photo" accept="image/*" multiple>
+ <p><button data-a="rem">Send to Reminders</button></p>
  <p><button data-a="del" class="warn">Delete stop</button></p>`;
  if(!$('#sheet').open)$('#sheet').showModal()}
 
 function settings(){open=null;const o=(k,v)=>`<p><select data-set="${k}" aria-label="${k}">${v.map(([a,b])=>`<option value="${a}" ${S.set[k]==a?'selected':''}>${b}</option>`).join('')}</select></p>`;
  $('#sheet').innerHTML=`<div class="row"><h2 class="grow">Settings</h2><button data-a="close">Close</button></div>
- ${o('theme',[['auto','Appearance: system'],['light','Light'],['dark','Dark']])}${o('app',[['apple','Directions in Apple Maps'],['google','Directions in Google Maps']])}${o('mode',[['driving','Driving'],['walking','Walking'],['transit','Transit']])}
+ ${o('rem',[['on','Reminders: update when a stop is closed'],['off','Reminders: only when I tap Send']])}<p><label><small>Reminders shortcut name</small><input data-set="sc" value="${esc(S.set.sc||'Errands Reminders')}"></label></p>${o('theme',[['auto','Appearance: system'],['light','Light'],['dark','Dark']])}${o('app',[['apple','Directions in Apple Maps'],['google','Directions in Google Maps']])}${o('mode',[['driving','Driving'],['walking','Walking'],['transit','Transit']])}
  <button data-a="export">Export backup</button><h2>Restore a backup</h2><input type="file" id="restore" accept=".json">`;$('#sheet').showModal()}
 
 const shrink=async file=>{const b=await createImageBitmap(file),k=Math.min(1,1200/Math.max(b.width,b.height)),c=document.createElement('canvas');c.width=b.width*k;c.height=b.height*k;c.getContext('2d').drawImage(b,0,0,c.width,c.height);return c.toDataURL('image/jpeg',.8)};
@@ -161,8 +170,9 @@ document.addEventListener('click',async e=>{
  const t=e.target.closest('#add,[data-a]');
  if(!t){const c=e.target.closest('#app .card[data-id]');if(c&&!e.target.closest('a,input,textarea,select'))view(c.dataset.id);return}
  const a=t.id=='add'?'add':t.dataset.a,i=+t.dataset.i,s=S.stops.find(x=>x.id==(t.dataset.id||open));
- if(a=='add'){const n={id:uid(),date:day,title:'',place:'',time:'',dur:'',notes:'',items:[],links:[],photos:[]};S.stops.push(n);open=n.id;save();return sheet()}
- if(a=='edit'){open=s.id;return sheet()}
+ if(a=='add'){const n={id:uid(),date:day,title:'',place:'',time:'',dur:'',notes:'',items:[],links:[],photos:[]};S.stops.push(n);open=n.id;snap='';gone=null;save();return sheet()}
+ if(a=='edit'){open=s.id;snap=sig(s);gone=null;return sheet()}
+ if(a=='rem'){if(open)snap=sig(s);return remSend('upsert',s)}
  if(a=='close')return $('#sheet').close();
  if(a=='settings')return settings();
  if(a=='day')day=t.dataset.d;
@@ -178,7 +188,7 @@ document.addEventListener('click',async e=>{
  if(a=='pdel')s.photos.splice(i,1);
  if(a=='link'){let u=$('#url').value.trim();if(!u)return;if(!/^https?:\/\//i.test(u))u='https://'+u;s.links.push({u,l:$('#label').value.trim()})}
  if(a=='unplace'){s.lat=s.lon=null;s.place=s.addr=''}
- if(a=='del'){if(!confirm('Delete this stop?'))return;S.stops=S.stops.filter(x=>x!=s);save();return $('#sheet').close()}
+ if(a=='del'){if(!confirm('Delete this stop?'))return;gone=s;S.stops=S.stops.filter(x=>x!=s);save();return $('#sheet').close()}
  if(a=='qclear'){const q=$('#q');q.value='';search('');q.focus();return}
  if(a=='here'){const out=$('#found');out.innerHTML=msg('Locating…');
   try{const pos=await new Promise((ok,no)=>navigator.geolocation.getCurrentPosition(ok,no,{enableHighAccuracy:true,timeout:10000})),lat=pos.coords.latitude,lon=pos.coords.longitude;
@@ -207,7 +217,9 @@ document.addEventListener('change',async e=>{const t=e.target;
  if(t.id=='photo'){const s=S.stops.find(x=>x.id==open);for(const f of t.files)try{s.photos.push(await shrink(f))}catch{alert('Could not read '+f.name)}save();sheet()}
  if(t.dataset.set){S.set[t.dataset.set]=t.value;save();render()}
  if(t.id=='restore'&&t.files[0])try{const d=JSON.parse(await t.files[0].text());if(!d.stops.every(x=>x.items&&x.links&&x.photos)||!d.set||!d.notes)throw 0;if(confirm('Replace everything on this device with this backup?')){S=d;save();$('#sheet').close()}}catch{alert('That file is not an Errands backup.')}});
-$('#sheet').addEventListener('close',()=>{viewing=null;if(vmap){vmap.remove();vmap=null}const s=S.stops.find(x=>x.id==open);if(s&&!s.title){if(s.place||s.items.length||s.notes||s.links.length||s.photos.length)s.title='Untitled stop';else S.stops=S.stops.filter(x=>x!=s);save()}open=null;render()});
+$('#sheet').addEventListener('close',()=>{viewing=null;if(vmap){vmap.remove();vmap=null}const s=S.stops.find(x=>x.id==open);if(s&&!s.title){if(s.place||s.items.length||s.notes||s.links.length||s.photos.length)s.title='Untitled stop';else S.stops=S.stops.filter(x=>x!=s);save()}const id=open;open=null;render();
+ if(S.set.rem!=='off'){const t=S.stops.find(x=>x.id==id);if(t){if(sig(t)!=snap)remSend('upsert',t)}else if(gone&&gone.id==id)remSend('delete',gone)}
+ gone=null});
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>render());
 
 idb().then(d=>{db=d;d.transaction('s').objectStore('s').get('state').onsuccess=e=>{S=e.target.result||S;render()}}).catch(()=>$('#app').textContent='Storage is unavailable. Try leaving private browsing.');

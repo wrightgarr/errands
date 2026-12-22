@@ -12,3 +12,22 @@ Saved only in your browser. Use Settings → Export backup regularly.
 
 ## Services
 OpenFreeMap (maps), Photon by Komoot (place search) and routing.openstreetmap.de (travel times). No keys; light personal use only. Map data © OpenStreetMap contributors.
+
+## Reminders (iOS Shortcut)
+A web page cannot write to Reminders, so Errands hands each stop to a Shortcut you create once. It sends a stop to the Shortcut when you tap **Send to Reminders**, and when you close the edit card after adding, changing or deleting a stop. Turn the automatic send off in Settings.
+
+Create a shortcut named exactly `Errands Reminders` (or change the name in Errands Settings):
+
+1. **Get Dictionary from Input** (the Shortcut Input).
+2. **Get Dictionary Value** for each key: `action`, `marker`, `title`, `due`, `hasTime`, `done`, `notes`. Set a variable for each.
+3. **Find Reminders** where **Notes contains** `marker`. Limit to 1.
+4. **If** `action` is `delete`:
+   - **If** Reminders has any value, use **Delete Reminders** if your iOS offers it, otherwise **Edit Reminder** and set **Is Completed** on.
+5. **Otherwise** (`upsert`):
+   - **Get Dates from Input** on `due`.
+   - **If** Reminders has any value: **Edit Reminder** with `title`, `notes`, the date as Due Date, and Is Completed from `done`.
+   - **Otherwise**: **Add New Reminder** with `title`, `notes` and the date as Due Date. Add an alert at the due time only when `hasTime` is `yes`.
+
+Each reminder's Notes start with `errands:<id>`. The Shortcut uses that line to find the same reminder again, so leave it in.
+
+Checklist items appear as ☐ / ☑ lines in the Notes, because Shortcuts cannot create Reminders subtasks.
