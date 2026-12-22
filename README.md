@@ -19,14 +19,15 @@ A web page cannot write to Reminders, so Errands hands each stop to a Shortcut y
 Create a shortcut named exactly `Errands Reminders` (or change the name in Errands Settings):
 
 1. **Get Dictionary from Input** (the Shortcut Input).
-2. **Get Dictionary Value** for each key: `action`, `marker`, `title`, `due`, `hasTime`, `done`, `notes`. Set a variable for each.
+2. **Get Dictionary Value** for each key: `action`, `marker`, `title`, `due`, `notes`. After each, add **Set Variable** named after the key.
 3. **Find Reminders** where **Notes contains** `marker`. Limit to 1.
-4. **If** `action` is `delete`:
-   - **If** Reminders has any value, use **Delete Reminders** if your iOS offers it, otherwise **Edit Reminder** and set **Is Completed** on.
-5. **Otherwise** (`upsert`):
+4. Add a **Text** action containing only the `action` variable. Shortcuts only offers "is" on text, so this step is needed.
+5. **If** the Text **is** `delete`:
+   - **If** Reminders **has any value**, use **Delete Reminders** if your iOS offers it, otherwise **Edit Reminder** and turn **Is Completed** on.
+6. **Otherwise** (`upsert`):
    - **Get Dates from Input** on `due`.
-   - **If** Reminders has any value: **Edit Reminder** with `title`, `notes`, the date as Due Date, and Is Completed from `done`.
-   - **Otherwise**: **Add New Reminder** with `title`, `notes` and the date as Due Date. Add an alert at the due time only when `hasTime` is `yes`.
+   - **If** Reminders **has any value**: **Edit Reminder** with `title`, `notes` and the date as Due Date.
+   - **Otherwise**: **Add New Reminder** with `title`, `notes` and the date as Due Date.
 
 Each reminder's Notes start with `errands:<id>`. The Shortcut uses that line to find the same reminder again, so leave it in.
 
