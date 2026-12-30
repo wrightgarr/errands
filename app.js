@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s),uid=()=>Date.now().toString(36)+Math.random
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const today=()=>iso(new Date()),date=s=>new Date(s+'T12:00');
-let S={stops:[],notes:{},set:{theme:'auto',app:'apple',mode:'driving'}},day=today(),db,open,viewing,vmap,maps=[],travel={},asked;
+let S={stops:[],notes:{},set:{theme:'auto',app:'apple',mode:'driving'}},day=today(),db,open,viewing,vmap,maps=[],travel={},asked,tab='day',filt='open';
 const PIN='<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>',
  ARROW='<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M3 11l18-8-8 18-2-8z"/></svg>',
  MAG='<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></svg>';
@@ -20,19 +20,35 @@ function directions(a,b,m=S.set.mode){const p=s=>+s.lat+','+ +s.lon;
  :`https://www.google.com/maps/dir/?api=1${a?'&origin='+p(a):''}&destination=${p(b)}&travelmode=${m}`}
 
 const items=s=>s.items.map((c,i)=>`<div class="row"><button class="tick" data-a="tick" data-id="${esc(s.id)}" data-i="${i}" aria-label="Toggle">${c.d?'●':'○'}</button><span class="grow ${c.d?'struck':''}">${esc(c.t)}</span></div>`).join('');
-function card(s){return `<article class="card ${s.done?'done':''}" data-id="${esc(s.id)}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+(endTime(s)?'–'+endTime(s):'')+' ':''}${esc(s.title)}</h2><small>${esc(s.place)}</small></div>
+function card(s,showDate){return `<article class="card ${s.done?'done':''}" data-id="${esc(s.id)}"><div class="row"><div class="grow"><h2>${s.time?esc(s.time)+(endTime(s)?'–'+endTime(s):'')+' ':''}${esc(s.title)}</h2><small>${[showDate&&date(s.date).toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'}),s.place].filter(Boolean).map(esc).join(' · ')}</small></div>
 <button data-a="done" data-id="${esc(s.id)}">${s.done?'Reopen':'Done'}</button><button data-a="edit" data-id="${esc(s.id)}">Edit</button></div>
 ${s.done?'':`${located(s)?`<div class="map" data-id="${esc(s.id)}"></div>`:''}${items(s)}
 <small>${[s.links.length&&'🔗 '+s.links.length,s.photos.length&&'🖼 '+s.photos.length,s.notes&&'📝 Note'].filter(Boolean).join('&emsp;')}</small>`}
-${!s.time?`<div><button data-a="up" data-id="${esc(s.id)}">Move up</button></div>`:''}</article>`}
+${!s.time&&tab=='day'?`<div><button data-a="up" data-id="${esc(s.id)}">Move up</button></div>`:''}</article>`}
+
+function allView(tabs){
+ const todo=S.stops.filter(s=>!s.done),done=S.stops.filter(s=>s.done),want=filt=='done'?done:todo,
+  byTime=(x,y)=>x.time&&y.time?x.time.localeCompare(y.time):x.time?-1:y.time?1:0,
+  tm=iso(new Date(Date.now()+864e5)),ye=iso(new Date(Date.now()-864e5)),yr=today().slice(0,4);
+ want.sort((x,y)=>(filt=='done'?y.date.localeCompare(x.date):x.date.localeCompare(y.date))||byTime(x,y));
+ const label=k=>filt=='open'&&k<today()?'Overdue':k==today()?'Today':k==tm?'Tomorrow':k==ye?'Yesterday':date(k).toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:k.slice(0,4)!=yr?'numeric':undefined});
+ let h=`<div class="row"><h1 class="grow">All errands</h1><button data-a="settings" aria-label="Settings">⚙︎</button></div>${tabs}
+ <div class="seg" role="group" aria-label="Show"><button class="${filt=='open'?'on':''}" data-a="filt" data-f="open">Outstanding (${todo.length})</button><button class="${filt=='done'?'on':''}" data-a="filt" data-f="done">Completed (${done.length})</button></div>`,g='';
+ want.forEach(s=>{const l=label(s.date);if(l!=g){g=l;h+=`<h2 class="grp ${l=='Overdue'?'warn':''}">${esc(l)}</h2>`}h+=card(s,l=='Overdue')});
+ if(!want.length)h+=`<p class="card sub">${filt=='done'?'No completed errands yet.':'Nothing outstanding.'}</p>`;
+ return h}
 
 function render(){
  maps.forEach(m=>m.remove());maps=[];watcher.disconnect();
  document.documentElement.dataset.theme=S.set.theme;
- const list=sorted(),d=date(day),mon=new Date(d);mon.setDate(d.getDate()-(d.getDay()+6)%7);
+ const tabs=`<div class="seg" role="group" aria-label="View"><button class="${tab=='day'?'on':''}" data-a="tab" data-t="day">By day</button><button class="${tab=='all'?'on':''}" data-a="tab" data-t="all">All errands</button></div>`;
+ let h,list=[];
+ if(tab=='all')h=allView(tabs);
+ else{
+ list=sorted();const d=date(day),mon=new Date(d);mon.setDate(d.getDate()-(d.getDay()+6)%7);
  const week=[...Array(7)].map((_,i)=>{const x=new Date(mon);x.setDate(mon.getDate()+i);const k=iso(x);return `<button data-a="day" data-d="${k}" class="${k==day?'on':''}">${'MTWTFSS'[i]}<br>${x.getDate()}</button>`}).join('');
  const old=S.stops.filter(s=>s.date<today()&&!s.done);
- let h=`<div class="row"><h1 class="grow">${d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}</h1><button data-a="settings" aria-label="Settings">⚙︎</button></div>
+ h=`<div class="row"><h1 class="grow">${d.toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long'})}</h1><button data-a="settings" aria-label="Settings">⚙︎</button></div>${tabs}
  <div class="row"><button data-a="shift" data-n="-7" aria-label="Previous week">‹</button><div class="row week grow">${week}</div><button data-a="shift" data-n="7" aria-label="Next week">›</button></div>
  <p class="sub">${list.filter(s=>s.done).length} of ${list.length} done</p>`;
  if(day==today()&&old.length&&!asked)h+=`<div class="card">${old.length} unfinished from earlier days.<div><button data-a="carry">Move to today</button><button data-a="skip">Not now</button></div></div>`;
@@ -46,6 +62,7 @@ function render(){
  if(tl)h+='</div>';
  if(!list.length)h+='<p class="card">No stops yet. Tap + to add your first errand.</p>';
  h+=`<h2>Day notes</h2><textarea id="daynote" rows="3">${esc(S.notes[day])}</textarea>`;
+ }
  $('#app').innerHTML=h;
  document.querySelectorAll('.map,.rmap').forEach(e=>watcher.observe(e));
  legs(list);
@@ -172,6 +189,8 @@ document.addEventListener('click',async e=>{
  if(a=='shift'){const d=date(day);d.setDate(d.getDate()+ +t.dataset.n);day=iso(d)}
  if(a=='carry')S.stops.forEach(x=>{if(x.date<today()&&!x.done){x.date=today();x.time=''}});
  if(a=='skip')asked=true;
+ if(a=='tab')tab=t.dataset.t;
+ if(a=='filt')filt=t.dataset.f;
  if(a=='done')s.done=!s.done;
  if(a=='rmode')s.mode=t.dataset.m;
  if(a=='tick')s.items[i].d=!s.items[i].d;
